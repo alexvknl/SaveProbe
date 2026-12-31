@@ -1,60 +1,3 @@
-
-Loading older messages…
-done
-Top! Ik heb inmiddels ook de licenties en broncode gecontroleerd.
-
-Garlic: GPL-3.0.
-
-PS5 Payload SDK: GPL-3.0.
-
-SQLite: publiek domein.
-
-PSCloud: geen algemene licentie aangetroffen. Onze broncodevergelijking levert geen aanwijzingen op dat we substantiële code rechtstreeks hebben overgenomen. Dit is geen volledige juridische audit. 
-
-GitHub
-+3
-
-De gekozen GPL-3.0-licentie lijkt daarmee passend.
-
-Stuur mij nu even een screenshot van je GitHub-repository of de URL. Dan controleren we de geüploade bestanden en kunnen we SaveProbe als experimentele communityversie openbaar maken.
-
-image(20261231-185615).webp
-De repository is correct aangemaakt en staat privé. Ik zie alleen dat de projectbestanden nog niet zijn geüpload; er staat momenteel uitsluitend een README.md.
-
-Klik op het + naast Go to file.
-
-Kies Upload files.
-
-Sleep alle uitgepakte bestanden uit mijn ZIP-bestand naar GitHub.
-
-Vul bij de commit message Initial SaveProbe community preview in.
-
-Klik op Commit changes.
-
-Stuur daarna opnieuw een screenshot. Dan controleren we alles voordat we live gaan!
-
-ik had ze geupload maar ze zijn weg.. ik probeer opnieuw
-Mogelijk waren de bestanden wel geselecteerd, maar nog niet definitief opgeslagen.
-
-Controleer na het uploaden het volgende:
-
-Alle 44 bestanden staan in de uploadlijst.
-
-Commit directly to the main branch is geselecteerd.
-
-Je klikt onderaan op Commit changes.
-
-Vernieuw daarna de repositorypagina. Je zou onder andere LICENSE, configure.py, build.sh en dashboard.html moeten zien.
-
-Laat de repository voorlopig privé.
-
-image(20261231-185901).webp
-Yes! Nu staan de bestanden erop. 🎉 GitHub herkent ook correct de GPL-3.0-licentie en het beveiligingsbeleid.
-
-Ik mis bovenaan alleen .gitignore. Dat bestand is belangrijk om te voorkomen dat je later per ongeluk persoonlijke configuraties, tokens of ELF-bestanden publiceert.
-
-Klik op + → Create new file, noem het .gitignore en plak dit erin:
-
 /private/
 /.configure-*/
 /data/
@@ -79,13 +22,3 @@ config-v10.h
 *.sfo
 .env
 .env.*
-Klik vervolgens op Commit changes.
-
-Daarna kunnen we de laatste controle doen en de repository openbaar maken:
-
-**https://github.com/alexvknl/SaveProbe**
-
-
-
-
-
