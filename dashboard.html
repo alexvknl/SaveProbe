@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SaveProbe · PS5 saves</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1420;--panel:#172233;--line:#2b3a50;--text:#e6edf7;--muted:#aab8ca;--blue:#85b9ff;--green:#80d2aa;--warn:#ffd08a}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}main{max-width:1120px;padding:26px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{font-size:26px;letter-spacing:-.7px;margin:0}h2{font-size:18px;margin:0 0 12px}h3{font-size:17px;margin:0}p{margin:8px 0}.muted{color:var(--muted)}.good{color:var(--green)}.warn{color:var(--warn)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:16px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.split{justify-content:space-between}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.console{border:1px solid var(--line);border-radius:12px;padding:14px}button,input,select{font:inherit;border:1px solid #40536c;border-radius:8px;color:var(--text);background:#202e40;padding:9px 12px}button{cursor:pointer}button.primary{background:#a7cdff;color:#10243f;border-color:#a7cdff;font-weight:650}button:disabled{opacity:.45;cursor:not-allowed}input{width:min(420px,100%)}.game{padding:16px 0;border-top:1px solid var(--line)}.game:first-child{border-top:0}.tag{border:1px solid var(--line);border-radius:999px;padding:3px 9px;font-size:12px}.small{font-size:13px}.history{max-height:300px;overflow:auto}#message{min-height:24px;margin-top:10px;white-space:pre-wrap} a{color:var(--blue)}[hidden]{display:none!important} @media(max-width:600px){main{padding:16px}button{padding:9px}.row select{flex:1}}
+</style></head>
+<body><main><header><div><h1>SaveProbe <span class="muted small">1.3.4</span></h1><p class="muted">PS5 save synchronization · local NAS</p></div><div class="row"><button id="refresh" hidden>Refresh</button><button id="pause" hidden></button><button id="logout" hidden>Lock</button></div></header>
+<section class="panel" id="login"><h2>Administration</h2><p class="muted">Use the NAS admin token. This unencrypted connection is for a trusted private LAN only.</p><div class="row"><input id="token" type="password" placeholder="Admin-token" autocomplete="off" spellcheck="false"><button class="primary" id="signin">Connect</button></div></section>
+<div id="message" role="status" aria-live="polite"></div>
+<div id="content" hidden><section class="panel"><div class="row split"><h2>Consoles</h2><span id="global" class="tag"></span></div><div id="consoles" class="grid"></div><div class="row" style="margin-top:12px"><button id="auto-first"></button><span id="auto-note" class="muted small"></span></div><p class="muted small">Wait for “Ready to play” on your PS5. Do not start a game during a transfer.</p></section>
+<section class="panel"><div class="row split"><h2>Games</h2><input id="filter" placeholder="Search title ID" aria-label="Search title"></div><div id="games"></div></section></div></main>
+<script>
+"use strict";
+let token="",state=null, busy=false, timer=null;
+const $=id=>document.getElementById(id);
+const names={};
+const cids=["console_a","console_b"], label={console_a:"Console A",console_b:"Console B"};
+const translations={STARTING:"Starting",PLAYING:"Game running",SETTLING:"Waiting for saves",CHECKING:"Checking",READY:"Ready",BLOCKED:"Blocked",PAUSED:"Paused",WAIT:"Waiting",BACKUP:"Backing up",STOPPED:"Stopped"};
+function el(type,text,cls){let n=document.createElement(type);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
+function msg(t,err=false){$("message").textContent=t;$("message").className=err?"warn":"good"}
+function fmt(t){let d=new Date(t);return Number.isNaN(d.getTime())?"–":d.toLocaleString()}
+async function req(path,body,raw=false){
+ const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{Authorization:"Bearer "+token,...(body===undefined?{}:{"Content-Type":"application/json"})},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
+ if(!r.ok)throw Error((await r.text()).trim()||"HTTP "+r.status);
+ return raw?r:await r.text();
+}
+async function refresh(render=true){if(!token||busy)return;try{state=JSON.parse(await req("/admin/status"));if(render)draw()}catch(e){msg(e.message,true)}}
+function button(t,fn,primary=false){let b=el("button",t,primary?"primary":"");b.onclick=fn;return b}
+function draw(){
+ if(!state)return;
+ $("global").textContent=state.paused?"Sync paused":"Sync active";
+ $("pause").textContent=state.paused?"Resume":"Pause";
+ $("auto-first").textContent=state.auto_first?"Disable automatic first save":"Enable automatic first save (test)";
+ $("auto-first").disabled=!state.paused;
+ $("auto-first").hidden=$("auto-note").hidden=!state.experimental_native_available;
+ $("auto-note").textContent=state.auto_first?"Enabled for new native titles (protected/PPR)":"Off · pause to change experimental mode";
+ $("consoles").replaceChildren(...cids.map(c=>{
+  let d=el("div",null,"console"), a=state.agents?.[c], fresh=a&&Date.now()-Date.parse(a.time)<75000;
+  d.append(el("h3",label[c]),el("p",fresh?(translations[a.status]||a.status):"No recent ELF status",fresh&&a.status==="READY"?"good":"warn"),el("div",a?"Last seen "+fmt(a.time):"Load your matching ELF","muted small"));return d;
+ }));
+ const filter=$("filter").value.toLowerCase(),list=$("games");list.replaceChildren();
+ for(const [t,g] of Object.entries(state.games).sort((a,b)=>(names[a[0]]||a[0]).localeCompare(names[b[0]]||b[0]))){
+  if(!(t+" "+(names[t]||"")).toLowerCase().includes(filter))continue;
+  const card=el("article",null,"game"),r=el("div",null,"row split");
+  r.append(el("h3",names[t]||t),el("span",g.blocked?(g.enabled?"Blocked":"Backup only · unsupported"):g.job?"Transfer":g.enabled?"Sync · revision "+g.latest:"Backup only","tag"));card.append(r,el("div",t,"muted small"));
+  if(g.first_target)card.append(el("p","Preparing first save → "+label[g.first_target],"warn"));
+  if(g.native_add)card.append(el("p","Experimental: create native PS5 slots","warn"));
+  if(g.legacy)card.append(el("p","PPR mode · staged verification",g.enabled&&!g.blocked?"muted":"warn"));
+  if(g.native_delete)card.append(el("p","Experimental: native slot removal","warn"));
+  if(g.blocked)card.append(el("p","Blocked: "+g.blocked,"warn"));
+  else if(g.enabled&&!g.job&&cids.every(c=>g.applied[c]?.rev===g.latest))card.append(el("p","Both consoles at revision "+g.latest,"good"));if(g.job)card.append(el("p","Active/recovery required: "+label[g.job.cid]+" · "+g.job.status,"warn"));
+  let grid=el("div",null,"grid");
+  for(const c of cids){let o=g.observed[c],a=g.applied[c],d=el("div",null,"console");d.append(el("strong",label[c]),el("p",o?o.count+" files · "+(a?"revision "+a.rev:"not enrolled"):"No backup yet","small"),el("div",o?fmt(o.time):"–","muted small"));grid.append(d)}
+  card.append(grid);
+  const controls=el("div",null,"row");controls.style.marginTop="12px";
+  let history=el("div",null,"history");history.hidden=true;
+  controls.append(button("Backup history",async()=>{if(!history.hidden){history.hidden=true;return;}try{const rows=JSON.parse(await req("/admin/history/"+t));history.replaceChildren();for(const x of rows){let row=el("div",null,"row split game");row.append(el("span",label[x.console]+" · "+fmt(x.time)+" · "+x.count+" files","small"),button("Download ZIP",()=>download(t,x)));history.append(row)}if(!rows.length)history.append(el("p","No backups"));history.hidden=false}catch(e){msg(e.message,true)}}));
+  if(!g.first_target&&!g.job&&cids.every(c=>g.observed[c])&&((!g.enabled&&(!g.blocked||g.blocked.startsWith("Experimental preparation cancelled")))||g.blocked?.startsWith("Conflict:")||g.blocked?.startsWith("Inventory or allocation changed"))){
+   const sel=el("select");sel.append(new Option("Choose source console",""),...cids.map(c=>new Option(label[c],c)));controls.append(sel);
+   const resolve=g.enabled, action=button(resolve?"Resolve conflict":"Enable sync",async()=>{
+    if(!sel.value){msg("Choose the console with the progress you want to keep.",true);return;}
+    const source=sel.value, target=cids.find(c=>c!==source);
+    let explanation=names[t]||t;
+    explanation+="\n\nThe saved version from "+label[source]+" will become authoritative. "+label[target]+" may be overwritten while idle. Both NAS backups are retained.";
+    if(!confirm(explanation+"\n\nContinue?"))return;
+    await mutate("/admin/"+(resolve?"resolve":"enable"),{title:t,source,expected:Object.fromEntries(cids.map(c=>[c,g.observed[c].id])),experimental:false});
+   },true);controls.append(action);
+  }
+  const report=el("div",null,"history");report.hidden=true;
+  controls.append(button("Compatibility",async()=>{
+    if(!report.hidden){report.hidden=true;return}
+    try{
+      const data=JSON.parse(await req("/admin/capabilities/"+t));report.replaceChildren();
+      for(const c of cids){
+        const d=data.consoles[c];report.append(el("h3",label[c]));
+        if(!d){report.append(el("p","No saves detected yet. Wait for a fresh observation.","muted"));continue;}
+        const layouts={};for(const f of d.files)layouts[f.layout]=(layouts[f.layout]||0)+1;
+        report.append(el("p",Object.entries(layouts).map(([k,v])=>v+" × "+k).join(" · ")||"No active containers","small"));
+        if(t!=="PPSA93339")report.append(el("p","Verified database rows: "+d.files.filter(f=>f.row).length+" / "+d.files.length,"small"));
+        if(data.differences[c].other_observed&&data.differences[c].only_here.length)
+          report.append(el("p","Local only: "+data.differences[c].only_here.join(", "),"small"));
+      }
+      report.hidden=false;
+    }catch(e){msg(e.message,true)}
+  }));
+  const firstSource=cids.find(c=>g.observed[c]?.count>0&&g.observed[cids.find(x=>x!==c)]?.empty_proof);
+  if(state.experimental_native_available&&state.paused&&!g.enabled&&!g.latest&&!g.blocked&&!g.job&&firstSource&&t!=="PPSA93339"&&t!=="PPSA01651"){
+   controls.append(button("Transfer first save (test)",async()=>{if(confirm("Experimental: create first native save on empty target from "+label[firstSource]+". Requires verified source and empty target. Continue?"))await mutate("/admin/first-ppr",{title:t,source:firstSource,expected:Object.fromEntries(cids.map(c=>[c,g.observed[c].id])),experimental:true})}));
+  }
+  if(state.experimental_native_available&&state.paused&&!g.first_target&&!g.job&&cids.every(c=>g.observed[c])&&(!g.blocked||g.blocked.startsWith("Inventory or allocation changed")||g.blocked.startsWith("Conflict:")||g.blocked.startsWith("Experimental preparation cancelled")||g.blocked.startsWith("Unsupported native PFS layout"))){
+    if(g.native_add||g.zelda_delete){
+      controls.append(button("Disable experimental mode",()=>mutate("/admin/disable-experimental",{title:t})));
+    }
+    if(t!=="PPSA01651"&&t!=="PPSA93339"&&!g.native_delete&&!g.zelda_delete){
+      const sel=el("select");sel.append(new Option("Experimental source",""),...cids.map(c=>new Option(label[c],c)));controls.append(sel);
+      controls.append(button("PPR + new and deleted slots (test)",async()=>{
+        if(!sel.value){msg("Choose source console first.",true);return}
+        let detail="Experimental native additions, removals and PPR saves. Incompatible geometry, missing rows or failed staged mounts block the transfer. Not validated on arbitrary hardware.";
+        if(!confirm("EXPERIMENTAL — "+detail+"\n\n"+label[sel.value]+" will become authoritative. Recovery-back-ups blijven behouden. Niet gebruiken voor waardevolle saves zonder aparte back-up. Continue?"))return;
+        await mutate("/admin/native-full",{title:t,source:sel.value,expected:Object.fromEntries(cids.map(c=>[c,g.observed[c].id])),experimental:true});
+      }));
+    }
+  }
+  card.append(controls,report,history);list.append(card);
+ }
+ if(!list.children.length)list.append(el("p","No games found.","muted"));
+}
+async function download(t,x){
+ if(!state.paused){msg("Pause synchronization before downloading a large backup.",true);return;}
+ try{
+  msg("Verifying and downloading backup…");
+  const r=await req("/admin/archive/"+t+"/"+x.console+"/"+x.id,undefined,true);
+  const b=await r.blob(),u=URL.createObjectURL(b),a=el("a");a.href=u;a.download=t+"-"+x.console+"-"+x.id.slice(0,12)+".zip";a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);msg("ZIP downloaded. Raw SaveProbe backup, not an Apollo import.");
+ }catch(e){msg(e.message,true)}
+}
+async function mutate(path,body){if(busy)return;busy=true;try{await req(path,body);msg("Saved. Wait for PS5 confirmation.");}catch(e){msg("Last admin action rejected: "+e.message+"\nSee the individual game status for current sync state.",true)}finally{busy=false;await refresh()}}
+$("signin").onclick=async()=>{token=$("token").value.trim();if(!/^[a-f0-9]{64}$/.test(token)){msg("Enter the 64-character admin token.",true);return;}try{state=JSON.parse(await req("/admin/status"));$("login").hidden=true;$("token").value="";$("content").hidden=false;for(const id of ["refresh","pause","logout"])$(id).hidden=false;msg("");draw();clearInterval(timer);timer=setInterval(()=>refresh(document.activeElement?.tagName!=="SELECT"&&document.activeElement?.tagName!=="INPUT"&&!document.querySelector(".history:not([hidden])")),10000)}catch(e){token="";msg(e.message,true)}};
+$("token").onkeydown=e=>{if(e.key==="Enter")$("signin").click()};
+$("refresh").onclick=()=>{msg("");refresh()};$("filter").oninput=draw;
+$("auto-first").onclick=()=>{const enabled=!state.auto_first;if(!enabled||confirm("Experimental: allow newly discovered native titles on a verified empty target. Existing titles remain unchanged. Not validated on arbitrary hardware. Continue?"))mutate("/admin/auto-first",{enabled,legacy:enabled})};
+$("pause").onclick=()=>mutate("/admin/"+(state.paused?"resume":"pause"),{});
+$("logout").onclick=()=>{clearInterval(timer);token="";state=null;$("content").hidden=true;$("login").hidden=false;for(const id of ["refresh","pause","logout"])$(id).hidden=true;msg("")};
+</script></body></html>
